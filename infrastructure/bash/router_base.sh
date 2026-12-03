@@ -369,8 +369,9 @@ configure_router_nics() {
     # de RouterOS abans de connectar-la a la xarxa definitiva.
     #
     "$VBOXMANAGE_BIN" modifyvm "$name" \
-        --nic1 nat \
-        --cableconnected1 on || return 1
+      --nic1 nat \
+      --natnet1 "192.168.250.0/24" \
+      --cableconnected1 on || return 1
 
 
     # -----------------------------------------------------
@@ -488,7 +489,7 @@ bootstrap_routeros() {
     ssh-keygen -R "[127.0.0.1]:$ssh_port" 2>/dev/null || true
 
     wait_ssh 127.0.0.1 "$ssh_port" || {
-        log_error "No s'ha pogut establir SSH amb '$name'."
+        log_err "No s'ha pogut establir SSH amb '$name'."
         return 1
     }
 
@@ -543,6 +544,35 @@ EOF
 
     if [[ $? -ne 0 ]]; then
         log_err "No s'ha pogut instal·lar la clau SSH."
+        return 1
+    fi
+
+    # -----------------------------------------------------
+    # Instal·lar clau pública del professor
+    # -----------------------------------------------------
+
+    log_info "Injectant clau SSH del professor"
+
+    scp \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -P "$ssh_port" \
+        "$AUDIT_PUB_KEY_FILE" \
+        admin@127.0.0.1:auditor.pub \
+        || return 1
+
+    ssh \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -p "$ssh_port" \
+        admin@127.0.0.1 <<'EOF'
+
+/user ssh-keys import user=sysadmin public-key-file=auditor.pub
+
+EOF
+
+    if [[ $? -ne 0 ]]; then
+        log_err "No s'ha pogut instal·lar la clau SSH del professor."
         return 1
     fi
 
@@ -707,23 +737,13 @@ configure_final_network() {
         return 0
     fi
 
-    # NIC1 serà la primera xarxa interna especificada.
-    local initial_intnet="${ref_intnets[0]}"
-
-    if [[ -z "$initial_intnet" ]]; then
-        log_warn "No s'ha especificat xarxa per a NIC1."
-        return 0
-    fi
-
-    log_info "NIC1 → xarxa interna definitiva '$initial_intnet'"
+    # Desactivar la NIC1 temporal dels routers sense NAT
+    log_info "Desactivant NIC1 de $name"
 
     "$VBOXMANAGE_BIN" modifyvm "$name" \
-        --nic1 intnet \
-        --intnet1 "$initial_intnet" \
-        --cableconnected1 on \
-        || return 1
+    --nic1 null \
+    || return 1
 }
-
 
 # =========================================================
 # CREACIÓ D'UN ROUTER CONCRET
